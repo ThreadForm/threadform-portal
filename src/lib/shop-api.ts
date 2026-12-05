@@ -50,7 +50,27 @@ export type Notification = {
   createdAt: string;
 };
 
+export type AuthUser = {
+  id: string;
+  email: string;
+};
+
+export type AuthResponse = {
+  accessToken: string;
+  tokenType: "Bearer";
+  expiresIn: number;
+  user: AuthUser;
+};
+
 const guestIdKey = "threadform.guest-id";
+const accessTokenKey = "threadform.access-token";
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 
 function isProduct(value: unknown): value is Product {
   return (
@@ -91,8 +111,12 @@ export function getGuestId() {
   return guestId;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, includeAccessToken = true): Promise<T> {
   const headers = new Headers(init?.headers);
+  const accessToken = includeAccessToken ? window.sessionStorage.getItem(accessTokenKey) : null;
+  if (accessToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  }
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -116,7 +140,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         message = body;
       }
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
   if (response.status === 204 || body.length === 0) {
     return undefined as T;
@@ -137,20 +161,32 @@ export async function fetchProducts(signal?: AbortSignal): Promise<Product[]> {
   });
 }
 
-export function fetchCart(guestId: string) {
-  return request<Cart>(`/api/cart/${encodeURIComponent(guestId)}`);
+function cartPath(ownerId: string, account: boolean) {
+  const basePath = account ? "/api/account/cart" : "/api/cart";
+  return `${basePath}/${encodeURIComponent(ownerId)}`;
 }
 
-export function addCartItem(guestId: string, productId: string, size: string) {
-  return request<Cart>(`/api/cart/${encodeURIComponent(guestId)}/items`, {
+export function fetchCart(ownerId: string, account = false) {
+  return request<Cart>(cartPath(ownerId, account));
+}
+
+export function mergeGuestCart(accountId: string, guestId: string) {
+  return request<Cart>(`${cartPath(accountId, true)}/merge`, {
+    method: "POST",
+    body: JSON.stringify({ guestId }),
+  });
+}
+
+export function addCartItem(ownerId: string, productId: string, size: string, account = false) {
+  return request<Cart>(`${cartPath(ownerId, account)}/items`, {
     method: "POST",
     body: JSON.stringify({ productId, size }),
   });
 }
 
-export function updateCartItem(guestId: string, itemId: string, quantity: number) {
+export function updateCartItem(ownerId: string, itemId: string, quantity: number, account = false) {
   return request<Cart>(
-    `/api/cart/${encodeURIComponent(guestId)}/items/${encodeURIComponent(itemId)}`,
+    `${cartPath(ownerId, account)}/items/${encodeURIComponent(itemId)}`,
     {
       method: "PATCH",
       body: JSON.stringify({ quantity }),
@@ -158,33 +194,69 @@ export function updateCartItem(guestId: string, itemId: string, quantity: number
   );
 }
 
-export function removeCartItem(guestId: string, itemId: string) {
+export function removeCartItem(ownerId: string, itemId: string, account = false) {
   return request<Cart>(
-    `/api/cart/${encodeURIComponent(guestId)}/items/${encodeURIComponent(itemId)}`,
+    `${cartPath(ownerId, account)}/items/${encodeURIComponent(itemId)}`,
     { method: "DELETE" },
   );
 }
 
-export function checkout(guestId: string, checkoutId: string) {
-  return request<Order>("/api/orders", {
+export function checkout(ownerId: string, checkoutId: string, account = false) {
+  const basePath = account ? "/api/account/orders" : "/api/orders";
+  return request<Order>(`${basePath}/${encodeURIComponent(ownerId)}`, {
     method: "POST",
-    body: JSON.stringify({ guestId, checkoutId }),
+    body: JSON.stringify({ checkoutId }),
   });
 }
 
-export function fetchOrders(guestId: string) {
-  return request<Order[]>(`/api/orders/${encodeURIComponent(guestId)}`);
+export function fetchOrders(ownerId: string, account = false) {
+  const basePath = account ? "/api/account/orders" : "/api/orders";
+  return request<Order[]>(`${basePath}/${encodeURIComponent(ownerId)}`);
 }
 
-export function fetchNotifications(guestId: string) {
-  return request<Notification[]>(`/api/notifications/${encodeURIComponent(guestId)}`);
+export function fetchNotifications(ownerId: string, account = false) {
+  const basePath = account ? "/api/account/notifications" : "/api/notifications";
+  return request<Notification[]>(`${basePath}/${encodeURIComponent(ownerId)}`);
 }
 
-export function markNotificationRead(guestId: string, orderId: string) {
+export function markNotificationRead(ownerId: string, orderId: string, account = false) {
+  const basePath = account ? "/api/account/notifications" : "/api/notifications";
   return request<Notification>(
-    `/api/notifications/${encodeURIComponent(guestId)}/${encodeURIComponent(orderId)}/read`,
+    `${basePath}/${encodeURIComponent(ownerId)}/${encodeURIComponent(orderId)}/read`,
     { method: "PUT" },
   );
+}
+
+export function registerAccount(email: string, password: string) {
+  return request<AuthResponse>(
+    "/api/auth/register",
+    { method: "POST", body: JSON.stringify({ email, password }) },
+    false,
+  );
+}
+
+export function loginAccount(email: string, password: string) {
+  return request<AuthResponse>(
+    "/api/auth/login",
+    { method: "POST", body: JSON.stringify({ email, password }) },
+    false,
+  );
+}
+
+export function fetchCurrentUser() {
+  return request<AuthUser>("/api/auth/me");
+}
+
+export function saveAccessToken(accessToken: string) {
+  window.sessionStorage.setItem(accessTokenKey, accessToken);
+}
+
+export function hasAccessToken() {
+  return window.sessionStorage.getItem(accessTokenKey) !== null;
+}
+
+export function clearAccessToken() {
+  window.sessionStorage.removeItem(accessTokenKey);
 }
 
 export function errorMessage(error: unknown) {

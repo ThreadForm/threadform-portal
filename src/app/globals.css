@@ -115,6 +115,24 @@ a {
   gap: 20px;
 }
 
+.account-email {
+  max-width: 150px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-notice {
+  padding: 10px 7.2%;
+  margin: 0;
+  background: #eaede5;
+  color: #596653;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .orders-button {
   padding: 8px 0;
   border: 0;
@@ -445,6 +463,12 @@ a {
   text-underline-offset: 3px;
 }
 
+.add-button.added {
+  color: #536347;
+  font-weight: 600;
+  text-decoration: none;
+}
+
 .add-button:disabled {
   color: #92948c;
   cursor: not-allowed;
@@ -488,6 +512,75 @@ a {
   display: flex;
   justify-content: flex-end;
   background: rgba(25, 30, 26, 0.38);
+}
+
+.auth-backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(25, 30, 26, 0.48);
+}
+
+.auth-dialog {
+  width: min(100%, 430px);
+  padding: 28px;
+  background: #fffefa;
+  box-shadow: 0 16px 48px rgba(30, 34, 29, 0.2);
+}
+
+.auth-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.auth-heading h2 {
+  margin: 8px 0 0;
+  font-family: var(--serif);
+  font-size: 30px;
+  font-weight: 400;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.auth-form label {
+  color: #50544b;
+  font-size: 11px;
+}
+
+.auth-form input {
+  min-height: 42px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+}
+
+.auth-form input:focus {
+  outline: 2px solid #87917a;
+  outline-offset: 1px;
+}
+
+.auth-switch,
+.auth-guest-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.auth-guest-note {
+  margin-top: 0;
+  line-height: 1.5;
 }
 
 .shopping-panel {
@@ -919,6 +1012,18 @@ a {
 
   .site-header {
     height: 64px;
+  }
+
+  .header-actions {
+    gap: 10px;
+  }
+
+  .account-email {
+    display: none;
+  }
+
+  .account-notice {
+    padding: 10px 5%;
   }
 
   .wordmark {

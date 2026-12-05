@@ -1,19 +1,28 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 import {
+  ApiError,
   addCartItem,
   checkout,
+  clearAccessToken,
   errorMessage,
   fetchCart,
+  fetchCurrentUser,
   fetchNotifications,
   fetchOrders,
   fetchProducts,
   getGuestId,
+  hasAccessToken,
+  loginAccount,
   markNotificationRead,
+  mergeGuestCart,
   removeCartItem,
+  registerAccount,
+  saveAccessToken,
   updateCartItem,
+  type AuthUser,
   type Cart,
   type CartItem,
   type Notification,
@@ -39,11 +48,13 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [selectedSizes, setSelectedSizes] = useState<Record<string, string>>({});
   const [guestId, setGuestId] = useState<string | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
   const [cartLoading, setCartLoading] = useState(true);
   const [cartPanel, setCartPanel] = useState<Panel>("cart");
   const [panelOpen, setPanelOpen] = useState(false);
   const [productBusy, setProductBusy] = useState<string | null>(null);
+  const [pendingAdd, setPendingAdd] = useState<{ product: Product; size: string } | null>(null);
   const [itemBusy, setItemBusy] = useState<string | null>(null);
   const [checkoutPending, setCheckoutPending] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(true);
@@ -55,6 +66,13 @@ export default function Home() {
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authPending, setAuthPending] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [accountNotice, setAccountNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -83,29 +101,50 @@ export default function Home() {
 
   useEffect(() => {
     let active = true;
-    void Promise.resolve()
-      .then(() => getGuestId())
-      .then((id) => {
-        if (!active) {
+    async function initializeShoppingSession() {
+      const guest = getGuestId();
+      try {
+        if (hasAccessToken()) {
+          let currentUser: AuthUser;
+          try {
+            currentUser = await fetchCurrentUser();
+          } catch (requestError) {
+            if (!active) {
+              return;
+            }
+            if (requestError instanceof ApiError && requestError.status === 401) {
+              clearAccessToken();
+              setAccountNotice("Your sign-in expired. You are using your guest bag.");
+              setGuestId(guest);
+              setCart(await fetchCart(guest));
+            } else {
+              setCartError(errorMessage(requestError));
+            }
+            return;
+          }
+          if (!active) {
+            return;
+          }
+          setUser(currentUser);
+          setGuestId(currentUser.id);
+          setCart(await fetchCart(currentUser.id, true));
           return;
         }
-        setGuestId(id);
-        return fetchCart(id).then((loadedCart) => {
-          if (active) {
-            setCart(loadedCart);
-          }
-        });
-      })
-      .catch((requestError: unknown) => {
+
+        setGuestId(guest);
+        setCart(await fetchCart(guest));
+      } catch (requestError) {
         if (active) {
           setCartError(errorMessage(requestError));
         }
-      })
-      .finally(() => {
+      } finally {
         if (active) {
           setCartLoading(false);
         }
-      });
+      }
+    }
+
+    void initializeShoppingSession();
     return () => {
       active = false;
     };
@@ -134,25 +173,38 @@ export default function Home() {
     cart?.items.reduce((total, item) => total + item.price * item.quantity, 0) ?? 0;
   const currency = cart?.items[0]?.currency ?? "USD";
 
-  async function addToBag(product: Product) {
-    if (!guestId) {
-      setCartError("Your guest bag is not ready yet. Refresh the page and try again.");
-      return;
-    }
-    const size = selectedSizes[product.id] ?? product.sizes[0];
-    if (!size) {
-      setCartError("This product has no available sizes.");
-      return;
-    }
+  async function addAuthenticatedItem(ownerId: string, product: Product, size: string) {
     setProductBusy(product.id);
     setCartError(null);
     try {
-      setCart(await addCartItem(guestId, product.id, size));
+      setCart(await addCartItem(ownerId, product.id, size, true));
     } catch (requestError) {
       setCartError(errorMessage(requestError));
     } finally {
       setProductBusy(null);
     }
+  }
+
+  async function addToBag(product: Product) {
+    const size = selectedSizes[product.id] ?? product.sizes[0];
+    if (!size) {
+      setCartError("This product has no available sizes.");
+      return;
+    }
+
+    if (!user) {
+      setPendingAdd({ product, size });
+      setAuthMode("login");
+      setAuthError(null);
+      setAuthOpen(true);
+      return;
+    }
+    if (!guestId) {
+      setCartError("Your account bag is not ready yet. Refresh the page and try again.");
+      return;
+    }
+
+    await addAuthenticatedItem(guestId, product, size);
   }
 
   async function changeQuantity(item: CartItem, quantity: number) {
@@ -162,7 +214,7 @@ export default function Home() {
     setItemBusy(item.id);
     setCartError(null);
     try {
-      setCart(await updateCartItem(guestId, item.id, quantity));
+      setCart(await updateCartItem(guestId, item.id, quantity, user !== null));
     } catch (requestError) {
       setCartError(errorMessage(requestError));
     } finally {
@@ -177,7 +229,7 @@ export default function Home() {
     setItemBusy(item.id);
     setCartError(null);
     try {
-      setCart(await removeCartItem(guestId, item.id));
+      setCart(await removeCartItem(guestId, item.id, user !== null));
     } catch (requestError) {
       setCartError(errorMessage(requestError));
     } finally {
@@ -192,8 +244,8 @@ export default function Home() {
     setOrdersLoading(true);
     setOrdersError(null);
     const [orderResult, notificationResult] = await Promise.allSettled([
-      fetchOrders(guestId),
-      fetchNotifications(guestId),
+      fetchOrders(guestId, user !== null),
+      fetchNotifications(guestId, user !== null),
     ]);
     if (orderResult.status === "fulfilled") {
       setOrders(orderResult.value);
@@ -224,7 +276,7 @@ export default function Home() {
     setCheckoutError(null);
     let order: Order;
     try {
-      order = await checkout(guestId, window.crypto.randomUUID());
+      order = await checkout(guestId, window.crypto.randomUUID(), user !== null);
     } catch (requestError) {
       setCheckoutError(errorMessage(requestError));
       setCheckoutPending(false);
@@ -235,12 +287,65 @@ export default function Home() {
     setCartPanel("orders");
     setPanelOpen(true);
     try {
-      setCart(await fetchCart(guestId));
+      setCart(await fetchCart(guestId, user !== null));
     } catch (requestError) {
       setCartError(errorMessage(requestError));
     }
     await loadOrders();
     setCheckoutPending(false);
+  }
+
+  async function submitAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthPending(true);
+    setAuthError(null);
+    setAccountNotice(null);
+    try {
+      const response = authMode === "register"
+        ? await registerAccount(authEmail, authPassword)
+        : await loginAccount(authEmail, authPassword);
+      saveAccessToken(response.accessToken);
+      setUser(response.user);
+      setGuestId(response.user.id);
+      setAuthOpen(false);
+      setAuthPassword("");
+      try {
+        setCart(await mergeGuestCart(response.user.id, getGuestId()));
+      } catch (mergeError) {
+        setAccountNotice(
+          `Signed in, but your guest bag could not be merged: ${errorMessage(mergeError)} You can sign out to return to it.`,
+        );
+        try {
+          setCart(await fetchCart(response.user.id, true));
+        } catch (cartRequestError) {
+          setCartError(errorMessage(cartRequestError));
+        }
+      }
+      if (pendingAdd) {
+        await addAuthenticatedItem(response.user.id, pendingAdd.product, pendingAdd.size);
+        setPendingAdd(null);
+      }
+    } catch (requestError) {
+      setAuthError(errorMessage(requestError));
+    } finally {
+      setAuthPending(false);
+    }
+  }
+
+  async function signOut() {
+    clearAccessToken();
+    setUser(null);
+    setAccountNotice(null);
+    setPendingAdd(null);
+    setGuestId(getGuestId());
+    setOrders([]);
+    setNotifications([]);
+    setCompletedOrder(null);
+    try {
+      setCart(await fetchCart(getGuestId()));
+    } catch (requestError) {
+      setCartError(errorMessage(requestError));
+    }
   }
 
   async function markRead(notification: Notification) {
@@ -249,7 +354,7 @@ export default function Home() {
     }
     setOrdersError(null);
     try {
-      const updated = await markNotificationRead(guestId, notification.orderId);
+      const updated = await markNotificationRead(guestId, notification.orderId, user !== null);
       setNotifications((current) =>
         current.map((item) => item.orderId === updated.orderId ? updated : item),
       );
@@ -276,6 +381,27 @@ export default function Home() {
           <a href="#about">Our approach</a>
         </nav>
         <div className="header-actions">
+          {user ? (
+            <>
+              <span className="account-email">{user.email}</span>
+              <button className="orders-button" onClick={() => void signOut()} type="button">
+                Sign out
+              </button>
+            </>
+          ) : (
+            <button
+              className="orders-button"
+              onClick={() => {
+                setAuthMode("login");
+                setAuthError(null);
+                setPendingAdd(null);
+                setAuthOpen(true);
+              }}
+              type="button"
+            >
+              Sign in
+            </button>
+          )}
           <button className="orders-button" onClick={() => void openOrders()} type="button">
             Orders
           </button>
@@ -292,6 +418,7 @@ export default function Home() {
           </button>
         </div>
       </header>
+      {accountNotice && <p className="account-notice" role="status">{accountNotice}</p>}
 
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-copy">
@@ -361,6 +488,9 @@ export default function Home() {
           <div className="product-grid">
             {visibleProducts.map((product, index) => {
               const selectedSize = selectedSizes[product.id] ?? product.sizes[0] ?? "";
+              const isInBag = cart?.items.some(
+                (item) => item.productId === product.id && item.size === selectedSize,
+              ) ?? false;
               return (
                 <article className="product-card" key={product.id}>
                   <div
@@ -400,7 +530,7 @@ export default function Home() {
                         </select>
                       </label>
                       <button
-                        className="add-button"
+                        className={isInBag ? "add-button added" : "add-button"}
                         disabled={product.stockQuantity < 1 || !selectedSize || productBusy === product.id}
                         onClick={() => void addToBag(product)}
                         type="button"
@@ -409,7 +539,11 @@ export default function Home() {
                           ? "Sold out"
                           : productBusy === product.id
                             ? "Adding…"
-                            : "Add to bag +"}
+                            : isInBag
+                              ? "Added ✓"
+                              : user
+                                ? "Add to bag +"
+                                : "Sign in to add +"}
                       </button>
                     </div>
                   </div>
@@ -633,6 +767,80 @@ export default function Home() {
               </div>
             )}
           </aside>
+        </div>
+      )}
+
+      {authOpen && (
+        <div className="auth-backdrop">
+          <section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-heading">
+            <div className="auth-heading">
+              <div>
+                <span className="eyebrow">THREAD &amp; FORM</span>
+                <h2 id="auth-heading">{authMode === "login" ? "Welcome back" : "Create your account"}</h2>
+              </div>
+              <button
+                className="panel-close"
+                onClick={() => {
+                  setAuthOpen(false);
+                  setPendingAdd(null);
+                }}
+                type="button"
+                aria-label="Close sign-in"
+              >
+                ×
+              </button>
+            </div>
+            <form className="auth-form" onSubmit={(event) => void submitAuth(event)}>
+              <label htmlFor="auth-email">Email</label>
+              <input
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                maxLength={254}
+                required
+                value={authEmail}
+                onChange={(event) => setAuthEmail(event.target.value)}
+              />
+              <label htmlFor="auth-password">Password</label>
+              <input
+                id="auth-password"
+                type="password"
+                autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                minLength={8}
+                maxLength={72}
+                required
+                value={authPassword}
+                onChange={(event) => setAuthPassword(event.target.value)}
+              />
+              {authError && <p className="panel-error" role="alert">{authError}</p>}
+              <button className="checkout-button" disabled={authPending} type="submit">
+                {authPending
+                  ? "Please wait…"
+                  : authMode === "login"
+                    ? "Sign in"
+                    : "Create account"}
+              </button>
+              <p className="auth-switch">
+                {authMode === "login" ? "New here?" : "Already have an account?"}
+                {" "}
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setAuthMode(authMode === "login" ? "register" : "login");
+                    setAuthError(null);
+                  }}
+                  type="button"
+                >
+                  {authMode === "login" ? "Create an account" : "Sign in"}
+                </button>
+              </p>
+              <p className="auth-guest-note">
+                {pendingAdd
+                  ? `Sign in or create an account to add ${pendingAdd.product.name} in size ${pendingAdd.size} to your bag.`
+                  : "Sign in or create an account before adding products to your bag."}
+              </p>
+            </form>
+          </section>
         </div>
       )}
     </main>
