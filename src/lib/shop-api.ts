@@ -29,6 +29,17 @@ export type Cart = {
 
 export type OrderItem = Omit<CartItem, "id">;
 
+export type MockPaymentOutcome = "APPROVE" | "DECLINE";
+export type MockPaymentCardBrand = "VISA" | "MASTERCARD" | "AMEX" | "DISCOVER" | "OTHER";
+
+export type MockPaymentSubmission = {
+  mockOutcome: MockPaymentOutcome;
+  cardBrand: MockPaymentCardBrand;
+  lastFour: string;
+  expiryMonth: number;
+  expiryYear: number;
+};
+
 export type Order = {
   id: string;
   guestId: string;
@@ -37,6 +48,7 @@ export type Order = {
   currency: string;
   status: string;
   paymentTransactionId: string | null;
+  paymentStatus: string | null;
   notificationStatus: string;
   cartStatus: string;
   createdAt: string;
@@ -53,6 +65,44 @@ export type Notification = {
 export type AuthUser = {
   id: string;
   email: string;
+  firstName: string | null;
+  lastName: string | null;
+  phone: string | null;
+  gender: RegistrationGender | null;
+  address: ShippingAddress | null;
+  profileImage: string | null;
+};
+
+export type UpdateProfileRequest = {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  gender: RegistrationGender | null;
+  address: ShippingAddress;
+  profileImage: string | null;
+};
+
+export type ShippingAddress = {
+  addressLine1: string;
+  addressLine2: string | null;
+  city: string;
+  state: string;
+  postalCode: string;
+  country: string;
+};
+
+export type RegistrationGender = "Female" | "Male" | "Prefer not to say";
+
+export type RegisterAccountRequest = {
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  gender?: RegistrationGender;
+  address: ShippingAddress;
+  profileImage: string | null;
+  termsAccepted: boolean;
 };
 
 export type AuthResponse = {
@@ -209,6 +259,19 @@ export function checkout(ownerId: string, checkoutId: string, account = false) {
   });
 }
 
+export function submitMockPayment(
+  ownerId: string,
+  orderId: string,
+  payment: MockPaymentSubmission,
+  account = false,
+) {
+  const basePath = account ? "/api/account/orders" : "/api/orders";
+  return request<Order>(
+    `${basePath}/${encodeURIComponent(ownerId)}/${encodeURIComponent(orderId)}/payment`,
+    { method: "POST", body: JSON.stringify(payment) },
+  );
+}
+
 export function fetchOrders(ownerId: string, account = false) {
   const basePath = account ? "/api/account/orders" : "/api/orders";
   return request<Order[]>(`${basePath}/${encodeURIComponent(ownerId)}`);
@@ -227,10 +290,10 @@ export function markNotificationRead(ownerId: string, orderId: string, account =
   );
 }
 
-export function registerAccount(email: string, password: string) {
+export function registerAccount(registration: RegisterAccountRequest) {
   return request<AuthResponse>(
     "/api/auth/register",
-    { method: "POST", body: JSON.stringify({ email, password }) },
+    { method: "POST", body: JSON.stringify(registration) },
     false,
   );
 }
@@ -245,6 +308,13 @@ export function loginAccount(email: string, password: string) {
 
 export function fetchCurrentUser() {
   return request<AuthUser>("/api/auth/me");
+}
+
+export function updateCurrentUser(profile: UpdateProfileRequest) {
+  return request<AuthUser>("/api/auth/me", {
+    method: "PUT",
+    body: JSON.stringify(profile),
+  });
 }
 
 export function saveAccessToken(accessToken: string) {
